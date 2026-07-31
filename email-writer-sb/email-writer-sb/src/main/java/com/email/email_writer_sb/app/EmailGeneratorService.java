@@ -3,10 +3,12 @@ package com.email.email_writer_sb.app;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.util.retry.Retry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 
 @Service
@@ -27,30 +29,32 @@ public class EmailGeneratorService {
     public String generateEmailReply(EmailRequest emailRequest){
         //build the prompt
         String prompt = buildPrompt(emailRequest);
-        //craft a request
-        /*
-        so we see in post man the request part is crafted in a manner like.-
-        map which has key value pair like - String and object.
-         */
 
-        Map<String, Object> requestBody = Map.of(
-                "contents", new Object[]{
-                        Map.of("parts", new Object[]{
-                                Map.of("text", prompt)
-                        })
-                }
-        );
-        //do request and get response
+        //craft a request body
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("contents", new Object[]{
+                Map.of("parts", new Object[]{
+                        Map.of("text", prompt)
+                })
+        });
+
+        // disable "thinking" mode so responses come back faster
+        Map<String, Object> generationConfig = new HashMap<>();
+        generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 0));
+        requestBody.put("generationConfig", generationConfig);
+
+        //do request and get response, retrying automatically on transient 503s
         String response = webClient.post()
                 .uri(geminiApiUrl + "?key=" + geminiApiKey)
                 .header("Content-Type", "application/json")
                 .bodyValue(requestBody)
                 .retrieve()
                 .bodyToMono(String.class)
+                .retryWhen(Retry.backoff(3, Duration.ofSeconds(2)))
                 .block();
+
         //extract response and return response
         return extractResponseContent(response);
-
     }
 
     private String extractResponseContent(String response) {
